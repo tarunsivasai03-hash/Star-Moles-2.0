@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Star Moles! · Feed the hungry moles</title>
   <meta name="description" content="A fast, friendly reaction game: feed hungry star moles, let the sleepy ones nap, chain combos, grab power-ups and beat today's daily challenge.">
-  <meta name="theme-color" content="#183b27">
+  <meta name="theme-color" content="#2e1e15">
   <meta name="color-scheme" content="light">
 
   <!-- Social sharing preview -->
   <meta property="og:type" content="website">
   <meta property="og:title" content="Star Moles!">
   <meta property="og:description" content="Feed the hungry moles. Let the sleepy ones nap. 4 modes, combos, power-ups and a daily challenge.">
-  <meta property="og:image" content="https://tarunsivasai03-hash.github.io/Star-Moles-/assets/og-image.jpg">
+  <meta property="og:image" content="https://tarunsivasai03-hash.github.io/Star-Moles-2.0/assets/og-image.jpg">
   <meta name="twitter:card" content="summary_large_image">
 
   <!-- App / icons -->
@@ -21,14 +21,22 @@
   <link rel="apple-touch-icon" href="./assets/icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Star Moles">
 
   <link rel="preload" href="./assets/img/background.webp" as="image">
+  <!-- Gluten (squishy display type) + Atkinson Hyperlegible (fast-reading labels).
+       Falls back to system fonts offline or if the request is blocked. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Gluten:wght@500..800&display=swap" crossorigin>
   <link rel="stylesheet" href="./css/style.css">
 
   <script src="./js/storage.js" defer></script>
   <script src="./js/audio.js" defer></script>
   <script src="./js/effects.js" defer></script>
   <script src="./js/achievements.js" defer></script>
+  <script src="./js/balance.js" defer></script>
   <script src="./js/game.js" defer></script>
 </head>
 <body>
@@ -67,10 +75,11 @@
 
         <div class="hud-buttons">
           <button class="icon-btn" id="btn-sound" type="button" aria-label="Sound on" aria-pressed="true">
-            <span class="icon-on" aria-hidden="true">🔊</span><span class="icon-off" aria-hidden="true">🔇</span>
+            <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.3v13.4l-4.8-4.2H4z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+            <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.3v13.4l-4.8-4.2H4z" fill="currentColor"/><path d="m16 9.5 5 5m0-5-5 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
           </button>
           <button class="icon-btn" id="btn-pause" type="button" aria-label="Pause game">
-            <span aria-hidden="true">⏸</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.6" fill="currentColor"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.6" fill="currentColor"/></svg>
           </button>
         </div>
       </header>
@@ -104,52 +113,69 @@
 
     <!-- ============ Main menu ============ -->
     <dialog class="panel panel-menu" id="menu" aria-labelledby="menu-title">
-      <p class="eyebrow">Garden snack time</p>
+      <div class="menu-burrow" aria-hidden="true"><img src="./assets/img/mole-hungry.webp" alt=""></div>
       <h2 class="panel-title" id="menu-title">Star Moles!</h2>
       <p class="panel-lede">Feed the hungry moles, let the sleepy ones nap, and chain combos for big scores.</p>
       <div class="mode-list" id="mode-list"></div>
-      <p class="daily-streak" id="daily-streak" hidden></p>
       <div class="panel-actions">
-        <button class="btn btn-ghost" type="button" data-open="howto">How to play</button>
+        <button class="btn btn-ghost" type="button" data-open="howto" id="btn-howto">How to play</button>
         <button class="btn btn-ghost" type="button" data-open="achievements">Achievements <span class="pill" id="ach-count">0/0</span></button>
         <button class="btn btn-ghost" type="button" data-open="settings">Settings</button>
+        <button class="btn btn-ghost" type="button" data-open="lab" id="btn-lab" hidden>🧪 Balance lab</button>
+      </div>
+    </dialog>
+
+    <!-- ============ Balance lab (hidden; open the game with ?lab) ============ -->
+    <dialog class="panel panel-wide" id="lab" aria-labelledby="lab-title">
+      <h2 class="panel-title" id="lab-title" tabindex="-1" autofocus>Balance lab</h2>
+      <p class="panel-lede">Reaction data from your games, for tuning. It's stored only in this browser.</p>
+      <div id="lab-body"></div>
+      <div class="panel-actions">
+        <button class="btn btn-ghost" type="button" id="btn-lab-copy">Copy data</button>
+        <button class="btn btn-ghost" type="button" id="btn-lab-download">Download JSON</button>
+        <button class="btn btn-danger" type="button" id="btn-lab-clear">Clear log</button>
+        <button class="btn" type="button" data-close>Close</button>
       </div>
     </dialog>
 
     <!-- ============ How to play ============ -->
     <dialog class="panel" id="howto" aria-labelledby="howto-title">
-      <h2 class="panel-title" id="howto-title">How to play</h2>
+      <h2 class="panel-title" id="howto-title" tabindex="-1" autofocus>How to play</h2>
+      <p class="panel-lede">Tap hungry moles before they sink back down. Leave the sleepy ones alone.</p>
       <ul class="mole-guide">
-        <li><img src="./assets/img/mole-hungry.webp" alt=""><div><b>Star mole · 10</b><span>Tap it before it sinks back down.</span></div></li>
-        <li><img src="./assets/img/king-mole-hungry.webp" alt=""><div><b>King mole · 20</b><span>Royalty eats double.</span></div></li>
-        <li><img src="./assets/img/golden-mole-hungry.webp" alt=""><div><b>Golden mole · 50</b><span>Starts a <b>Frenzy</b>: double points for 6 s.</span></div></li>
-        <li><img src="./assets/img/ice-mole-hungry.webp" alt=""><div><b>Ice mole · 15</b><span>Starts a <b>Freeze</b>: everything slows down for 5 s.</span></div></li>
-        <li><img src="./assets/img/sleepy-mole-sad.webp" alt=""><div><b>Sleepy mole · don't tap!</b><span>Let it nap for +5. Waking it costs points (or a life in Survival).</span></div></li>
+        <li><img src="./assets/img/mole-hungry.webp" alt=""><p><b>Star mole</b><span>The regular. Quick taps score a +5 bonus.</span></p><em class="points">+10</em></li>
+        <li><img src="./assets/img/king-mole-hungry.webp" alt=""><p><b>King mole</b><span>Royalty eats double.</span></p><em class="points">+20</em></li>
+        <li><img src="./assets/img/golden-mole-hungry.webp" alt=""><p><b>Golden mole</b><span>Starts a <strong>Frenzy</strong>: double points for 6 s.</span></p><em class="points">+50</em></li>
+        <li><img src="./assets/img/ice-mole-hungry.webp" alt=""><p><b>Ice mole</b><span>Starts a <strong>Freeze</strong>: everything slows down for 5 s.</span></p><em class="points">+15</em></li>
+        <li class="is-avoid"><img src="./assets/img/sleepy-mole-sad.webp" alt=""><p><b>Sleepy mole</b><span>Let it nap for +5. Waking it costs points, or a life in Survival.</span></p><em class="points">Don't tap</em></li>
       </ul>
-      <ul class="rules">
-        <li><b>Combos:</b> every 5 feeds in a row adds ×1 (up to ×5). A miss, a wrong tap or tapping an empty hole resets it.</li>
-        <li><b>Quick bonus:</b> feed a mole within 0.4 s of it appearing for +5.</li>
-        <li><b>Levels:</b> moles get faster as the game goes on.</li>
-        <li><b>Keyboard:</b> <kbd>Q</kbd>–<kbd>T</kbd> and <kbd>A</kbd>–<kbd>G</kbd> (or <kbd>1</kbd>–<kbd>0</kbd>) hit the holes. <kbd>P</kbd>/<kbd>Esc</kbd> pause, <kbd>M</kbd> mute.</li>
-      </ul>
+      <dl class="rules">
+        <div><dt>Combos</dt><dd>Every 5 feeds in a row adds ×1, up to ×5. A miss, a wrong tap or an empty hole resets it.</dd></div>
+        <div><dt>Quick bonus</dt><dd>Feed a mole within 0.4 s of it appearing for +5.</dd></div>
+        <div><dt>Levels</dt><dd>Moles speed up as the game goes on.</dd></div>
+        <div class="rules-keys"><dt>Keyboard</dt><dd><kbd>Q</kbd>–<kbd>T</kbd> and <kbd>A</kbd>–<kbd>G</kbd> (or <kbd>1</kbd>–<kbd>0</kbd>) hit the holes. <kbd>P</kbd> or <kbd>Esc</kbd> pauses, <kbd>M</kbd> mutes.</dd></div>
+      </dl>
       <div class="panel-actions"><button class="btn" type="button" data-close>Got it</button></div>
     </dialog>
 
     <!-- ============ Achievements ============ -->
     <dialog class="panel" id="achievements" aria-labelledby="ach-title">
-      <h2 class="panel-title" id="ach-title">Achievements</h2>
+      <h2 class="panel-title" id="ach-title" tabindex="-1" autofocus>Achievements</h2>
+      <div class="ach-summary" id="ach-summary"></div>
       <ul class="ach-list" id="ach-list"></ul>
+      <h3 class="panel-subtitle">Your garden so far</h3>
       <dl class="lifetime" id="lifetime"></dl>
       <div class="panel-actions"><button class="btn" type="button" data-close>Back</button></div>
     </dialog>
 
     <!-- ============ Settings ============ -->
     <dialog class="panel" id="settings" aria-labelledby="settings-title">
-      <h2 class="panel-title" id="settings-title">Settings</h2>
+      <h2 class="panel-title" id="settings-title" tabindex="-1" autofocus>Settings</h2>
       <div class="settings-list">
         <label class="toggle"><input type="checkbox" id="set-sound"><span>Sound effects</span></label>
         <label class="toggle"><input type="checkbox" id="set-haptics"><span>Vibration (phones)</span></label>
         <label class="toggle"><input type="checkbox" id="set-keys"><span>Show keyboard hints on holes</span></label>
+        <label class="toggle" id="row-fullscreen" hidden><input type="checkbox" id="set-fullscreen"><span>Full screen</span></label>
       </div>
       <div class="panel-actions">
         <button class="btn btn-danger" type="button" id="btn-reset">Reset progress</button>
@@ -160,6 +186,7 @@
     <!-- ============ Pause ============ -->
     <dialog class="panel panel-small" id="pause" aria-labelledby="pause-title">
       <h2 class="panel-title" id="pause-title">Paused</h2>
+      <p class="pause-status" id="pause-status"></p>
       <div class="panel-actions panel-actions-stack">
         <button class="btn" type="button" id="btn-resume">Resume</button>
         <button class="btn btn-ghost" type="button" id="btn-restart">Restart</button>
@@ -175,7 +202,9 @@
       <h2 class="panel-title" id="results-title"></h2>
       <p class="results-big" id="results-big"></p>
       <p class="results-best" id="results-best"></p>
+      <div class="results-grid" id="results-grid" hidden></div>
       <dl class="results-stats" id="results-stats"></dl>
+      <ul class="results-more" id="results-more"></ul>
       <ul class="results-ach" id="results-ach" aria-label="New achievements"></ul>
       <div class="panel-actions">
         <button class="btn" type="button" id="btn-again">Play again</button>

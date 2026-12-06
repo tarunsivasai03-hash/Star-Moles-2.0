@@ -18,6 +18,7 @@
       survival: 0,     // highest score
     },
     daily: {},          // { "2026-12-05": bestScore }
+    dailyTries: {},     // { "2026-12-05": finishedAttempts }
     streak: { last: null, count: 0 },
     stats: {
       games: 0,
@@ -85,13 +86,17 @@
   const recordDailyPlay = (score) => {
     const day = today();
     data.daily[day] = Math.max(data.daily[day] || 0, score);
+    data.dailyTries[day] = (data.dailyTries[day] || 0) + 1;
     if (data.streak.last !== day) {
       data.streak.count = data.streak.last === yesterday() ? data.streak.count + 1 : 1;
       data.streak.last = day;
     }
     // Keep only the last 60 days of daily scores
     const days = Object.keys(data.daily).sort();
-    days.slice(0, Math.max(0, days.length - 60)).forEach((k) => delete data.daily[k]);
+    days.slice(0, Math.max(0, days.length - 60)).forEach((k) => {
+      delete data.daily[k];
+      delete data.dailyTries[k];
+    });
     save();
     return data.streak.count;
   };
@@ -100,5 +105,7 @@
   const currentStreak = () =>
     data.streak.last === today() || data.streak.last === yesterday() ? data.streak.count : 0;
 
-  NS.Storage = { data, save, reset, today, recordDailyPlay, currentStreak };
+  const triesToday = () => data.dailyTries[today()] || 0;
+
+  NS.Storage = { data, save, reset, today, recordDailyPlay, currentStreak, triesToday };
 })();

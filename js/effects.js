@@ -72,7 +72,7 @@
     // Falling confetti inside a container (results screen)
     confetti(container, count = 40) {
       if (reducedMotion.matches) return;
-      const colors = ["#ffe29a", "#ea8734", "#8fd16a", "#6cc6f0", "#ff6f7d", "#fff8c8"];
+      const colors = ["#ffd54a", "#f2604e", "#8fd257", "#8fe3ff", "#ffc8a2", "#fdf1d8"];
       for (let i = 0; i < count; i++) {
         const el = document.createElement("span");
         el.className = "fx-confetti";

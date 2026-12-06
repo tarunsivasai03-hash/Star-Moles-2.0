@@ -1,7 +1,8 @@
 /* Star Moles! — achievement definitions.
    `on` says when the check runs:
-     "feed" — after every fed mole   ctx: { run, stats, type, reaction }
-     "end"  — when a game finishes   ctx: { run, stats, streak }            */
+     "feed" — after every fed mole   ctx: { run, stats, type, reaction, lightningMs }
+     "end"  — when a game finishes   ctx: { run, stats, streak }
+   `progress` (optional) returns [current, goal] for the achievements panel. */
 (() => {
   const NS = (window.StarMoles = window.StarMoles || {});
 
@@ -15,13 +16,13 @@
     { id: "brain-freeze", icon: "❄️", name: "Brain Freeze", desc: "Feed an Ice mole.",
       on: "feed", test: ({ type }) => type === "ice" },
     { id: "on-a-roll", icon: "🔥", name: "On a Roll", desc: "Reach a 10 combo.",
-      on: "feed", test: ({ run }) => run.combo >= 10 },
+      on: "feed", test: ({ run }) => run.combo >= 10, progress: ({ stats }) => [stats.bestCombo, 10] },
     { id: "unstoppable", icon: "🚀", name: "Unstoppable", desc: "Reach a 30 combo.",
-      on: "feed", test: ({ run }) => run.combo >= 30 },
+      on: "feed", test: ({ run }) => run.combo >= 30, progress: ({ stats }) => [stats.bestCombo, 30] },
     { id: "lightning", icon: "⚡", name: "Lightning Paws", desc: "Feed a mole within 0.3 s of it appearing.",
-      on: "feed", test: ({ reaction }) => reaction < 300 },
+      on: "feed", test: ({ reaction, lightningMs }) => reaction < lightningMs },
     { id: "whisperer", icon: "🐾", name: "Mole Whisperer", desc: "Feed 500 moles in total.",
-      on: "feed", test: ({ stats }) => stats.fed >= 500 },
+      on: "feed", test: ({ stats }) => stats.fed >= 500, progress: ({ stats }) => [stats.fed, 500] },
     { id: "lullaby", icon: "💤", name: "Lullaby", desc: "Let 8 sleepy moles nap in one game.",
       on: "end", test: ({ run }) => run.naps >= 8 },
     { id: "flawless", icon: "💎", name: "Flawless", desc: "Win Classic with no misses or wrong taps.",
@@ -35,7 +36,7 @@
     { id: "daily-digger", icon: "📅", name: "Daily Digger", desc: "Finish a Daily Challenge.",
       on: "end", test: ({ run }) => run.mode === "daily" },
     { id: "regular", icon: "🌞", name: "Regular Visitor", desc: "Play the Daily Challenge 3 days in a row.",
-      on: "end", test: ({ run, streak }) => run.mode === "daily" && streak >= 3 },
+      on: "end", test: ({ run, streak }) => run.mode === "daily" && streak >= 3, progress: ({ streak }) => [streak, 3] },
   ];
 
   NS.ACHIEVEMENTS = ACHIEVEMENTS;

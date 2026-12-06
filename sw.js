@@ -1,7 +1,7 @@
 /* Star Moles! — service worker for offline play.
    Code (HTML/CSS/JS) is network-first so updates show up right away;
-   images are cache-first. Bump VERSION when the asset list changes. */
-const VERSION = "star-moles-v2";
+   images and web fonts are cache-first. Bump VERSION when the asset list changes. */
+const VERSION = "star-moles-v5";
 
 const SPRITES = ["mole", "king-mole", "golden-mole", "ice-mole", "sleepy-mole"].flatMap((type) =>
   ["hungry", "fed", "sad", "leaving"].map((state) => `./assets/img/${type}-${state}.webp`));
@@ -15,6 +15,7 @@ const CORE = [
   "./js/audio.js",
   "./js/effects.js",
   "./js/achievements.js",
+  "./js/balance.js",
   "./js/game.js",
   "./assets/img/background.webp",
   "./assets/img/worm.webp",
@@ -61,9 +62,18 @@ const cacheFirst = async (request) => {
   return response;
 };
 
+// Google Fonts (CSS + font files): cached after the first visit so the game keeps its type offline
+const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
+  if (request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (FONT_HOSTS.includes(url.hostname)) {
+    event.respondWith(cacheFirst(request));
+    return;
+  }
+  if (url.origin !== self.location.origin) return;
   const isCode = request.mode === "navigate" || ["script", "style", "manifest", "document"].includes(request.destination);
   event.respondWith(isCode ? networkFirst(request) : cacheFirst(request));
 });

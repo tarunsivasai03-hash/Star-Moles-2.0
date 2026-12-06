@@ -7,7 +7,7 @@
  *         so the seeded Daily Challenge is the same garden for everyone.
  */
 (() => {
-  const { Storage, Sound, Fx, ACHIEVEMENTS } = window.StarMoles;
+  const { Storage, Sound, Fx, ACHIEVEMENTS, Balance } = window.StarMoles;
   const save = Storage.data;
   const $ = (id) => document.getElementById(id);
 
@@ -32,6 +32,10 @@
   const FREEZE_SCALE = 0.4;  // moles move at 40% speed while frozen
   const LEVEL_MS = 10000;    // a new level every 10 s of mole time
   const MAX_LEVEL = 10;
+  const LIGHTNING_MS = 300;  // "Lightning Paws" achievement threshold
+  const SEGMENT_MS = 10000;  // daily result grid: one square per 10 seconds
+  const SEGMENTS = 6;
+  const DAILY_EPOCH = Date.UTC(2026, 11, 1); // the day of Daily #1
 
   const TYPES = {
     normal: { points: 10, sprite: "mole", name: "star mole", color: "#ffe29a" },
@@ -120,7 +124,10 @@
     // dialogs
     menu: $("menu"),
     modeList: $("mode-list"),
-    dailyStreak: $("daily-streak"),
+    btnHowto: $("btn-howto"),
+    achSummary: $("ach-summary"),
+    resultsMore: $("results-more"),
+    pauseStatus: $("pause-status"),
     achCount: $("ach-count"),
     achList: $("ach-list"),
     lifetime: $("lifetime"),
@@ -128,6 +135,8 @@
     setSound: $("set-sound"),
     setHaptics: $("set-haptics"),
     setKeys: $("set-keys"),
+    setFullscreen: $("set-fullscreen"),
+    rowFullscreen: $("row-fullscreen"),
     pause: $("pause"),
     results: $("results"),
     resultsArt: $("results-art"),
@@ -137,6 +146,9 @@
     resultsBest: $("results-best"),
     resultsStats: $("results-stats"),
     resultsAch: $("results-ach"),
+    resultsGrid: $("results-grid"),
+    lab: $("lab"),
+    labBody: $("lab-body"),
   };
 
   // Build the holes
@@ -188,7 +200,14 @@
     won: false,
     newAchievements: [],
     spawn: { next: 700, holeFree: new Array(HOLE_COUNT).fill(0) },
+    levels: {},          // per-level counts for the balance log
+    segments: Array.from({ length: SEGMENTS }, () => ({ targets: 0, fed: 0, missed: 0, woken: 0 })),
   });
+
+  // Counters for the level a mole spawned at / the 10-second block it spawned in
+  const levelBucket = (level) =>
+    (run.levels[level] ||= { targets: 0, fed: 0, missed: 0, sleepy: 0, woken: 0, napped: 0 });
+  const currentSegment = () => run.segments[Math.min(SEGMENTS - 1, Math.floor(run.elapsed / SEGMENT_MS))];
 
   const isPlaying = () => run && run.status === "playing";
   const multiplier = () => Math.min(MAX_MULT, 1 + Math.floor(run.combo / COMBO_STEP));
@@ -238,6 +257,7 @@
   const clearMoles = () => moles.forEach((m) => {
     m.state = "gone";
     m.until = Infinity;
+    m.tracked = false;
     renderMole(m);
   });
 
@@ -246,8 +266,24 @@
     m.state = "up";
     m.until = at + up;
     m.upAtReal = run.elapsed;
+    m.tracked = run.status === "playing";
     renderMole(m);
-    if (run.status === "playing") Sound.pop();
+    if (!m.tracked) return; // menu demo moles aren't counted
+    Sound.pop();
+    m.level = levelAt(at);
+    m.segment = currentSegment();
+    if (type === "sleepy") levelBucket(m.level).sleepy += 1;
+    else {
+      levelBucket(m.level).targets += 1;
+      m.segment.targets += 1;
+    }
+  };
+
+  // Record what happened to a mole: "fed" | "missed" | "woken" | "napped"
+  const track = (m, outcome) => {
+    if (!m.tracked) return;
+    levelBucket(m.level)[outcome] += 1;
+    if (outcome !== "napped") m.segment[outcome] += 1;
   };
 
   // Plan and release spawns up to the current mole time
@@ -323,6 +359,7 @@
     run.fed += 1;
     run.types[type] += 1;
     run.reactions.push(reaction);
+    track(m, "fed");
     setState(m, "fed", TIMING.fed);
     addScore(points);
 
@@ -359,7 +396,7 @@
       else setTip(`Lightning fast: ${Math.round(reaction)} ms!`);
     }
 
-    checkAchievements("feed", { type, reaction });
+    checkAchievements("feed", { type, reaction, lightningMs: LIGHTNING_MS });
 
     const target = MODES[run.mode].target;
     if (target && run.score >= target) finish("win");
@@ -368,6 +405,7 @@
   const wake = (m) => {
     run.wrongTaps += 1;
     breakCombo();
+    track(m, "woken");
     setState(m, "woken", TIMING.woken);
     Sound.wake();
     vibrate([60, 40, 60]);
@@ -386,6 +424,7 @@
   const missed = (m) => {
     run.misses += 1;
     breakCombo();
+    track(m, "missed");
     setState(m, "missed", TIMING.missed);
     Sound.miss();
     if (run.lives !== null) {
@@ -398,6 +437,7 @@
   const napDone = (m) => {
     run.naps += 1;
     save.stats.naps += 1;
+    track(m, "napped");
     setState(m, "leaving", TIMING.leaving);
     Fx.popup(DOM.fx, m.button, `+${NAP_BONUS} 💤`, "pop-nap");
     Sound.nap();
@@ -455,7 +495,7 @@
     DOM.board.dataset.mode = run.mode;
     DOM.modeLabel.textContent = !playing
       ? "Garden snack time"
-      : run.mode === "daily" ? `Daily challenge · ${Storage.today()}` : mode.name;
+      : run.mode === "daily" ? `Daily Challenge #${dailyNumber()}` : mode.name;
     DOM.scoreTotal.textContent = mode.target ? ` / ${mode.target}` : "";
     setVisible(DOM.livesStat, run.lives !== null);
     DOM.timeLabel.textContent = mode.duration ? "Left" : "Time";
@@ -582,6 +622,75 @@
     rafId = requestAnimationFrame(loop);
   };
 
+  // ------------------------------------------------------------ Phones & tablets
+  // Holes are sized by width in CSS. This caps them (--hole-max) so every row
+  // also fits in the height left under the HUD and meter: no scrolling, on any
+  // screen shape. Re-runs on rotation/resize and when the HUD changes height.
+  const hudEl = document.querySelector(".hud");
+  const meterCard = document.querySelector(".meter-card");
+  const outerHeight = (el) => {
+    const cs = getComputedStyle(el);
+    if (cs.display === "none") return 0;
+    return el.getBoundingClientRect().height + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom);
+  };
+  const fitHoles = () => {
+    const boardCs = getComputedStyle(DOM.board);
+    const gridCs = getComputedStyle(DOM.grid);
+    const rows = parseFloat(gridCs.getPropertyValue("--rows")) || 2;
+    const gap = parseFloat(gridCs.rowGap) || 0;
+    const free = window.innerHeight
+      - parseFloat(boardCs.paddingTop) - parseFloat(boardCs.paddingBottom)
+      - outerHeight(hudEl) - outerHeight(meterCard);
+    // 1.12: room for the moles' heads, which pop out above the top row
+    const size = Math.max(56, Math.floor((free - gap * (rows - 1)) / rows / 1.12));
+    DOM.grid.style.setProperty("--hole-max", `${size}px`);
+  };
+  let fitFrame = 0;
+  const queueFit = () => {
+    if (!fitFrame) fitFrame = requestAnimationFrame(() => { fitFrame = 0; fitHoles(); });
+  };
+  window.addEventListener("resize", queueFit);
+  window.addEventListener("orientationchange", queueFit);
+  if ("ResizeObserver" in window) {
+    const watcher = new ResizeObserver(queueFit);
+    watcher.observe(hudEl);
+    watcher.observe(meterCard);
+  }
+
+  // Keep the screen on during a run (a phone dimming mid-game is a lost run).
+  let wakeLock = null;
+  let wantAwake = false;
+  const keepAwake = async (on) => {
+    wantAwake = on;
+    if (!("wakeLock" in navigator)) return;
+    try {
+      if (on && !wakeLock) {
+        const lock = await navigator.wakeLock.request("screen");
+        if (!wantAwake) { lock.release(); return; }
+        wakeLock = lock;
+        lock.addEventListener("release", () => { if (wakeLock === lock) wakeLock = null; });
+      } else if (!on && wakeLock) {
+        const lock = wakeLock;
+        wakeLock = null;
+        await lock.release();
+      }
+    } catch { /* denied (battery saver, iframe...): the game still works */ }
+  };
+
+  // Full screen (Android & desktop; iOS Safari has no Fullscreen API for pages)
+  const canFullscreen = Boolean(document.fullscreenEnabled && document.documentElement.requestFullscreen);
+  const syncFullscreen = () => { DOM.setFullscreen.checked = Boolean(document.fullscreenElement); };
+  DOM.rowFullscreen.hidden = !canFullscreen;
+  if (canFullscreen) {
+    DOM.setFullscreen.addEventListener("change", () => {
+      const req = DOM.setFullscreen.checked
+        ? document.documentElement.requestFullscreen({ navigationUI: "hide" })
+        : document.exitFullscreen();
+      Promise.resolve(req).catch(syncFullscreen);
+    });
+    document.addEventListener("fullscreenchange", () => { syncFullscreen(); queueFit(); });
+  }
+
   // ------------------------------------------------------------ Game flow
   const closeAllDialogs = () => document.querySelectorAll("dialog[open]").forEach((d) => d.close());
 
@@ -620,14 +729,25 @@
       clearCountdown();
       run.status = "playing";
       startLoop();
+      keepAwake(true);
       if (document.hidden) pauseGame();
     }, steps.length * 650));
+  };
+
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const pauseStatus = () => {
+    const mode = MODES[run.mode];
+    if (run.mode === "classic") return `${run.score} of ${mode.target} points, ${secs(run.elapsed)} s in`;
+    if (mode.duration) return `${plural(run.score, "point")}, ${Math.ceil((mode.duration - run.elapsed) / 1000)} s left`;
+    return `${plural(run.score, "point")}, ${run.lives} ${run.lives === 1 ? "life" : "lives"} left`;
   };
 
   const pauseGame = () => {
     if (!isPlaying()) return;
     run.status = "paused";
     cancelAnimationFrame(rafId);
+    keepAwake(false);
+    DOM.pauseStatus.textContent = pauseStatus();
     DOM.pause.showModal();
   };
 
@@ -636,9 +756,11 @@
     if (DOM.pause.open) DOM.pause.close();
     run.status = "playing";
     startLoop();
+    keepAwake(true);
   };
 
   const startDemo = () => {
+    keepAwake(false);
     cancelAnimationFrame(rafId);
     clearCountdown();
     DOM.fx.replaceChildren();
@@ -661,8 +783,19 @@
     run.status = "over";
     run.won = reason === "win";
     cancelAnimationFrame(rafId);
+    keepAwake(false);
     DOM.board.classList.remove("frenzy", "frozen", "urgent", "is-live");
-    moles.forEach((m) => m.button.setAttribute("aria-disabled", "true"));
+    moles.forEach((m) => {
+      m.button.setAttribute("aria-disabled", "true");
+      // A mole still up when the game ends had no fair chance: don't count it
+      if (m.tracked && m.state === "up") {
+        if (m.type === "sleepy") levelBucket(m.level).sleepy -= 1;
+        else {
+          levelBucket(m.level).targets -= 1;
+          m.segment.targets -= 1;
+        }
+      }
+    });
 
     // Records
     const today = Storage.today();
@@ -690,6 +823,30 @@
     checkAchievements("end", { streak });
     Storage.save();
 
+    Balance.record({
+      mode: run.mode,
+      reason,
+      won: run.won,
+      score: run.score,
+      elapsed: Math.round(run.elapsed),
+      level: run.level,
+      fed: run.fed,
+      misses: run.misses,
+      wrongTaps: run.wrongTaps,
+      whiffs: run.whiffs,
+      naps: run.naps,
+      bestCombo: run.bestCombo,
+      reactions: run.reactions,
+      levels: run.levels,
+      tuning: {
+        quickMs: QUICK_MS,
+        lightningMs: LIGHTNING_MS,
+        comboStep: COMBO_STEP,
+        maxMult: MAX_MULT,
+        classicTarget: MODES.classic.target,
+      },
+    });
+
     if (run.won || newBest) Sound.win();
     else Sound.lose();
     vibrate(run.won ? [30, 50, 30, 50, 80] : [120]);
@@ -713,7 +870,7 @@
     const taps = run.fed + run.wrongTaps + run.whiffs;
     const accuracy = taps ? Math.round((run.fed / taps) * 100) : 0;
 
-    DOM.resultsMode.textContent = run.mode === "daily" ? `Daily challenge · ${Storage.today()}` : mode.name;
+    DOM.resultsMode.textContent = run.mode === "daily" ? `Daily Challenge #${dailyNumber()}` : mode.name;
     DOM.resultsTitle.textContent = TITLES[reason] || "Game over";
     DOM.resultsBig.textContent = run.mode === "classic" ? `${secs(run.elapsed)} s` : `${run.score} pts`;
 
@@ -726,21 +883,39 @@
     }
     if (run.mode === "daily" && streak > 1) DOM.resultsBest.innerHTML += ` <span class="streak">🔥 ${streak}-day streak</span>`;
 
+    // Daily: one coloured square per 10 seconds
+    const isDaily = run.mode === "daily";
+    DOM.resultsGrid.hidden = !isDaily;
+    if (isDaily) {
+      const tiers = run.segments.map(segmentTier);
+      DOM.resultsGrid.innerHTML = `
+        <div class="grid-squares" role="img" aria-label="${tiers.map((t) => TIER_WORDS[t]).join(", ")}">
+          ${tiers.map((t, i) => `<span class="sq sq-${t}" style="animation-delay:${0.15 + i * 0.09}s"></span>`).join("")}
+        </div>
+        <p class="grid-caption">Your garden: one square per 10 seconds</p>`;
+    }
+    $("btn-share").textContent = isDaily ? "Share result" : "Share";
+
     const stats = [
       ["Moles fed", run.fed],
       ["Accuracy", `${accuracy}%`],
       ["Best combo", run.bestCombo],
-      ["Avg reaction", avg === null ? "–" : `${Math.round(avg)} ms`],
       ["Fastest", fastest === null ? "–" : `${Math.round(fastest)} ms`],
-      ["Level", run.level],
-      ["Missed", run.misses],
-      ["Naps", run.naps],
     ];
-    if (run.mode !== "classic") stats.unshift(["Time", `${secs(run.elapsed)} s`]);
     DOM.resultsStats.innerHTML = stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+    const more = [
+      ["Level", run.level],
+      [run.misses === 1 ? "miss" : "misses", run.misses],
+      [run.naps === 1 ? "nap" : "naps", run.naps],
+      avg === null ? null : ["avg reaction", `${Math.round(avg)} ms`],
+      run.mode === "classic" ? null : ["played", `${secs(run.elapsed)} s`],
+    ].filter(Boolean);
+    DOM.resultsMore.innerHTML = more
+      .map(([k, v]) => (k === "Level" ? `<li>${k} <b>${v}</b></li>` : `<li><b>${v}</b> ${k}</li>`))
+      .join("");
 
     DOM.resultsAch.innerHTML = run.newAchievements
-      .map((a, i) => `<li title="${a.desc}" style="animation-delay:${0.2 + i * 0.08}s"><span aria-hidden="true">${a.icon}</span> <b>${a.name}</b><span class="visually-hidden">: ${a.desc}</span></li>`)
+      .map((a, i) => `<li title="${a.desc}" style="animation-delay:${0.2 + i * 0.08}s"><span aria-hidden="true">${a.icon}</span> <b>${a.name}</b><span class="visually-hidden">, unlocked: ${a.desc}</span></li>`)
       .join("");
     DOM.resultsAch.hidden = !run.newAchievements.length;
 
@@ -752,19 +927,53 @@
     $("btn-again").focus();
 
     lastShare = {
-      mode: DOM.resultsMode.textContent,
-      big: DOM.resultsBig.textContent,
-      combo: run.bestCombo,
-      accuracy,
+      text: isDaily
+        ? dailyShareText(fastest)
+        : `🌟 Star Moles! · ${mode.name}\n${DOM.resultsBig.textContent} · best combo ${run.bestCombo} · ${accuracy}% accuracy`,
     };
   };
 
   let lastShare = null;
 
+  // ------------------------------------------------------------ Daily share grid
+  const dailyNumber = () => {
+    const [y, mo, d] = Storage.today().split("-").map(Number);
+    return Math.floor((Date.UTC(y, mo - 1, d) - DAILY_EPOCH) / 86400000) + 1;
+  };
+
+  // 2 = fed 80%+ of the hungry moles, 1 = 50%+, 0 = fewer; waking a sleepy mole drops a tier
+  const segmentTier = (seg) => {
+    if (!seg.targets) return "empty";
+    const ratio = seg.fed / seg.targets;
+    let tier = ratio >= 0.8 ? 2 : ratio >= 0.5 ? 1 : 0;
+    if (seg.woken) tier = Math.max(0, tier - 1);
+    return tier;
+  };
+  const TIER_EMOJI = { 2: "🟩", 1: "🟨", 0: "🟥", empty: "⬜" };
+  const TIER_WORDS = { 2: "great", 1: "okay", 0: "rough", empty: "quiet" };
+
+  const dailyShareText = (fastest) => {
+    const squares = run.segments.map((seg) => TIER_EMOJI[segmentTier(seg)]).join("");
+    const extras = [
+      `🔥 ${run.bestCombo} combo`,
+      fastest !== null ? `⚡ ${Math.round(fastest)} ms` : null,
+      run.types.king ? `👑${run.types.king}` : null,
+      run.types.golden ? `✨${run.types.golden}` : null,
+      run.types.ice ? `❄️${run.types.ice}` : null,
+      run.naps ? `💤${run.naps}` : null,
+    ].filter(Boolean).join(" · ");
+    const tries = Storage.triesToday();
+    return [
+      `🌟 Star Moles Daily #${dailyNumber()} · ${run.score.toLocaleString("en-US")} pts${tries > 1 ? ` (try ${tries})` : ""}`,
+      squares,
+      extras,
+    ].join("\n");
+  };
+
   const share = async () => {
     if (!lastShare) return;
     const url = /^https?:/.test(location.protocol) ? location.origin + location.pathname : "";
-    const text = `🌟 Star Moles! · ${lastShare.mode}\n${lastShare.big} · best combo ${lastShare.combo} · ${lastShare.accuracy}% accuracy`;
+    const { text } = lastShare;
     try {
       if (navigator.share) {
         await navigator.share({ title: "Star Moles!", text, url: url || undefined });
@@ -779,37 +988,74 @@
   };
 
   // ------------------------------------------------------------ Menu & panels
+  // [text, isEmpty] for the right-hand side of a mode row
   const bestText = (mode) => {
-    if (mode === "classic") return save.best.classic === null ? "Not won yet" : `Best: ${secs(save.best.classic)} s`;
+    if (mode === "classic") return save.best.classic === null ? ["Not won yet", true] : [`Best ${secs(save.best.classic)} s`, false];
     if (mode === "daily") {
       const today = save.daily[Storage.today()];
-      return today ? `Today: ${today}` : "New garden today!";
+      return today ? [`Today ${today}`, false] : ["Not played yet", true];
     }
-    return save.best[mode] ? `Best: ${save.best[mode]}` : "No score yet";
+    return save.best[mode] ? [`Best ${save.best[mode]}`, false] : ["No score yet", true];
+  };
+
+  const modeBest = (id) => {
+    const [text, empty] = bestText(id);
+    return `<span class="mode-best${empty ? " is-empty" : ""}">${text}</span>`;
   };
 
   const renderMenu = () => {
-    DOM.modeList.innerHTML = Object.entries(MODES).map(([id, m]) => `
+    const firstGame = save.stats.games === 0;
+    const rows = ["classic", "timeAttack", "survival"].map((id) => {
+      const m = MODES[id];
+      const tag = firstGame && id === "classic" ? `<span class="tag">Start here</span>` : "";
+      return `
       <button class="mode-card" type="button" data-mode="${id}">
         <span class="mode-icon" aria-hidden="true">${m.icon}</span>
-        <span class="mode-text"><b>${m.name}</b><span>${m.desc}</span></span>
-        <span class="mode-best">${bestText(id)}</span>
-      </button>`).join("");
+        <span class="mode-text"><b>${m.name}${tag}</b><span>${m.desc}</span></span>
+        ${modeBest(id)}
+      </button>`;
+    }).join("");
 
+    const [y, mo, d] = Storage.today().split("-").map(Number);
+    const month = new Date(y, mo - 1, d).toLocaleDateString(undefined, { month: "short" });
     const streak = Storage.currentStreak();
-    DOM.dailyStreak.hidden = streak < 2;
-    DOM.dailyStreak.textContent = `🔥 Daily streak: ${streak} days`;
+    const daily = MODES.daily;
+    DOM.modeList.innerHTML = `
+      <div class="mode-group">${rows}</div>
+      <button class="mode-card mode-card-daily" type="button" data-mode="daily">
+        <span class="date-tile" aria-hidden="true"><small>${month}</small><b>${d}</b></span>
+        <span class="mode-text"><b>${daily.name} #${dailyNumber()}</b><span>${daily.desc}</span>${streak > 1 ? `<span class="streak-chip">🔥 ${streak}-day streak</span>` : ""}</span>
+        ${modeBest("daily")}
+      </button>`;
+
+    // New players: point them at the rules first
+    DOM.btnHowto.classList.toggle("btn-ghost", !firstGame);
 
     const unlocked = ACHIEVEMENTS.filter((a) => save.achievements[a.id]).length;
     DOM.achCount.textContent = `${unlocked}/${ACHIEVEMENTS.length}`;
   };
 
   const renderAchievements = () => {
+    const ctx = { stats: save.stats, streak: Storage.currentStreak() };
+    const unlocked = ACHIEVEMENTS.filter((a) => save.achievements[a.id]).length;
+    const pct = Math.round((unlocked / ACHIEVEMENTS.length) * 100);
+    DOM.achSummary.innerHTML = `
+      <p><b>${unlocked}</b> of ${ACHIEVEMENTS.length} unlocked</p>
+      <div class="bar" role="progressbar" aria-label="Achievements unlocked" aria-valuemin="0" aria-valuemax="${ACHIEVEMENTS.length}" aria-valuenow="${unlocked}"><i style="width:${pct}%"></i></div>`;
+
     DOM.achList.innerHTML = ACHIEVEMENTS.map((a) => {
       const got = save.achievements[a.id];
+      let progress = "";
+      if (!got && a.progress) {
+        const [now, goal] = a.progress(ctx);
+        const shown = Math.min(now, goal);
+        progress = `
+          <div class="bar" aria-hidden="true"><i style="width:${(shown / goal) * 100}%"></i></div>
+          <span class="ach-progress">${shown.toLocaleString()} / ${goal.toLocaleString()}</span>`;
+      }
       return `<li class="${got ? "is-unlocked" : ""}">
-        <span class="ach-icon" aria-hidden="true">${got ? a.icon : "🔒"}</span>
-        <span><b>${a.name}</b><small>${a.desc}</small></span>
+        <span class="ach-icon" aria-hidden="true">${a.icon}</span>
+        <span><b>${a.name}</b><small>${a.desc}</small>${progress}</span>
         <span class="visually-hidden">${got ? "Unlocked" : "Locked"}</span>
       </li>`;
     }).join("");
@@ -826,6 +1072,64 @@
     ];
     DOM.lifetime.innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
   };
+
+  // ------------------------------------------------------------ Balance Lab (hidden; open with ?lab)
+  const ms = (v) => (v === null || v === undefined ? "–" : `${Math.round(v)} ms`);
+  const percent = (v) => (v === null || v === undefined ? "–" : `${Math.round(v * 100)}%`);
+
+  const renderLab = () => {
+    const r = Balance.report();
+    const cards = [
+      ["Games logged", r.games],
+      ["Feeds measured", r.feeds],
+      ["Median reaction", ms(r.reaction.median)],
+      ["Middle 50%", r.reaction.p25 === null ? "–" : `${Math.round(r.reaction.p25)}–${Math.round(r.reaction.p75)} ms`],
+      [`Quick (< ${r.quickMs} ms)`, percent(r.quickRate)],
+      [`Lightning (< ${r.lightningMs} ms)`, percent(r.lightningRate)],
+      ["Sleepy moles woken", percent(r.wakeRate)],
+      ["Avg best combo", r.avgBestCombo === null ? "–" : r.avgBestCombo.toFixed(1)],
+      ["Classic median win", r.classic.medianTime === null ? "–" : `${secs(r.classic.medianTime)} s`],
+      ["60 s modes avg", r.timed.avg === null ? "–" : Math.round(r.timed.avg)],
+    ];
+    const rows = r.levels.length
+      ? r.levels.map((l) => `<tr><td>${l.level}</td><td>${l.targets}</td><td>${percent(l.missRate)}</td><td>${l.sleepy}</td><td>${percent(l.wakeRate)}</td></tr>`).join("")
+      : `<tr><td colspan="5">No games logged yet. Play a few rounds first.</td></tr>`;
+    DOM.labBody.innerHTML = `
+      <dl class="lifetime lab-cards">${cards.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
+      <h3 class="lab-heading">Difficulty by level</h3>
+      <div class="lab-table-wrap"><table class="lab-table">
+        <thead><tr><th>Level</th><th>Hungry</th><th>Missed</th><th>Sleepy</th><th>Woken</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      <h3 class="lab-heading">Suggestions</h3>
+      <ul class="lab-tips">${r.tips.map((t) => `<li>${t}</li>`).join("") || "<li>Nothing to suggest yet.</li>"}</ul>`;
+  };
+
+  const labEnabled = new URLSearchParams(location.search).has("lab") || location.hash === "#lab";
+  $("btn-lab").hidden = !labEnabled;
+
+  $("btn-lab-copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(Balance.exportJSON());
+      Fx.toast(DOM.toasts, "<b>Copied</b>Balance data is on your clipboard.", { icon: "📋", ms: 2200 });
+    } catch {
+      Fx.toast(DOM.toasts, "<b>Couldn't copy</b>Use Download instead.", { icon: "⚠️", ms: 2200 });
+    }
+  });
+  $("btn-lab-download").addEventListener("click", () => {
+    const blob = new Blob([Balance.exportJSON()], { type: "application/json" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `star-moles-balance-${Storage.today()}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+  $("btn-lab-clear").addEventListener("click", () => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm("Clear the balance log? Best scores and achievements are not affected.")) return;
+    Balance.clear();
+    renderLab();
+  });
 
   // ------------------------------------------------------------ Settings
   const autoKeyHints = window.matchMedia("(hover: hover) and (pointer: fine)");
@@ -865,7 +1169,7 @@
     if (hole) hit(Number(hole.dataset.index));
   });
 
-  DOM.grid.addEventListener("contextmenu", (event) => event.preventDefault());
+  DOM.board.addEventListener("contextmenu", (event) => event.preventDefault());
 
   document.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -916,6 +1220,7 @@
       Sound.unlock();
       const dlg = $(opener.dataset.open);
       if (dlg.id === "achievements") renderAchievements();
+      if (dlg.id === "lab") renderLab();
       dlg.showModal();
       return;
     }
@@ -979,6 +1284,7 @@
   };
 
   applySettings();
+  fitHoles();
   showMenu();
   if (document.readyState === "complete") preload();
   else window.addEventListener("load", preload, { once: true });
@@ -991,5 +1297,5 @@
   }
 
   // Handy for debugging in the console
-  window.StarMoles.debug = { get run() { return run; }, MODES, TYPES, startGame, finish };
+  window.StarMoles.debug = { get run() { return run; }, MODES, TYPES, startGame, finish, dailyNumber };
 })();
